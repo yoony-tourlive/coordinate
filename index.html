@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>이미지 좌표 추출기 (Image Coordinate Extractor)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Apple-style System Font Stack */
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+            background-color: #ffffff;
+            color: #1d1d1f;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        /* Black & White Minimalist Aesthetics */
+        .canvas-container {
+            width: 100%;
+            aspect-ratio: 1 / 1;
+            background-color: #f5f5f7;
+            /* Very light gray, typical of Apple surfaces */
+            border: 1px solid #d2d2d7;
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            border-radius: 12px;
+        }
+
+        #image-wrapper {
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            /* Ensures markers align correctly inside the wrapper */
+        }
+
+        #target-image {
+            max-width: 100%;
+            max-height: 100%;
+            width: auto;
+            height: auto;
+            object-fit: contain;
+            cursor: crosshair;
+            display: block;
+            border-radius: 4px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1);
+        }
+
+        .minimal-card {
+            background: #ffffff;
+            border: 1px solid #d2d2d7;
+            border-radius: 12px;
+            padding: 24px;
+        }
+
+        /* Markers: Red dot remains for visibility, but with a cleaner stroke */
+        .marker {
+            position: absolute;
+            width: 8px;
+            height: 8px;
+            background-color: #ff3b30;
+            /* Apple Red */
+            border: 1.5px solid #ffffff;
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            z-index: 10;
+        }
+
+        #current-marker {
+            width: 12px;
+            height: 12px;
+            box-shadow: 0 0 10px rgba(255, 59, 48, 0.5);
+            z-index: 20;
+            display: none;
+        }
+
+        #tooltip {
+            position: fixed;
+            pointer-events: none;
+            background: rgba(0, 0, 0, 0.85);
+            color: white;
+            padding: 6px 10px;
+            border-radius: 6px;
+            font-size: 12px;
+            font-family: ui-monospace, SFMono-Regular, SF Mono, Menlo, monospace;
+            z-index: 100;
+            display: none;
+            backdrop-filter: blur(4px);
+        }
+
+        /* Buttons: Black & White style */
+        .btn-black {
+            background-color: #000000;
+            color: #ffffff;
+            padding: 10px 20px;
+            border-radius: 8px;
+            font-weight: 500;
+            transition: all 0.2s ease;
+        }
+
+        .btn-black:hover {
+            background-color: #333333;
+            transform: translateY(-1px);
+        }
+
+        .btn-white {
+            background-color: #ffffff;
+            color: #000000;
+            border: 1px solid #000000;
+            padding: 10px 20px;
+            border-radius: 8px;
+            font-weight: 500;
+            transition: all 0.2s ease;
+        }
+
+        .btn-white:hover {
+            background-color: #f5f5f7;
+        }
+
+        /* Custom scrollbar */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+
+        ::-webkit-scrollbar-thumb {
+            background: #d2d2d7;
+            border-radius: 10px;
+        }
+
+        ::-webkit-scrollbar-thumb:hover {
+            background: #86868b;
+        }
+    </style>
+</head>
+
+<body class="min-h-screen p-6 md:p-12 flex flex-col items-center">
+    <div id="tooltip">X: 0, Y: 0</div>
+
+    <!-- Header Section -->
+    <header class="w-full max-w-5xl mb-12 flex flex-col md:flex-row justify-between items-end gap-6">
+        <div>
+            <h1 class="text-4xl font-bold tracking-tight text-black mb-2">
+                Image Coordinate Extractor
+            </h1>
+            <p class="text-gray-500 font-medium tracking-tight">이미지 좌표 추출기 &mdash; 정밀한 픽셀 분석 도구</p>
+        </div>
+        <div class="flex gap-4">
+            <button id="upload-btn" class="btn-black flex items-center gap-2">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+                    <path fill-rule="evenodd"
+                        d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z"
+                        clip-rule="evenodd" />
+                </svg>
+                이미지 업로드
+            </button>
+            <button id="sample-btn" class="btn-white flex items-center gap-2">
+                샘플 이미지
+            </button>
+        </div>
+        <input type="file" id="file-input" class="hidden" accept="image/*">
+    </header>
+
+    <main class="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-10">
+
+        <!-- Image Viewport -->
+        <div class="lg:col-span-8">
+            <div id="drop-zone" class="canvas-container group relative">
+                <div id="placeholder-text" class="text-center p-12">
+                    <div class="w-16 h-16 bg-gray-100 rounded-2xl flex items-center justify-center mx-auto mb-6">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-gray-400" fill="none"
+                            viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
+                                d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                        </svg>
+                    </div>
+                    <p class="text-gray-400 font-semibold tracking-tight">이미지를 업로드하거나 샘플로 시작하세요</p>
+                </div>
+                <!-- Perfectly centered wrapper -->
+                <div id="image-wrapper" class="hidden relative max-w-full max-h-full">
+                    <img id="target-image" src="" alt="">
+                    <div id="markers-container" class="absolute inset-0 pointer-events-none"></div>
+                    <div id="current-marker" class="marker"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Sidebar / Results -->
+        <div class="lg:col-span-4 flex flex-col gap-6">
+            <div class="minimal-card space-y-6">
+                <div>
+                    <h2 class="text-sm font-bold uppercase tracking-widest text-gray-400 mb-4">Last Click</h2>
+                    <div class="grid grid-cols-2 gap-4">
+                        <div class="bg-gray-50 p-4 rounded-xl border border-gray-100">
+                            <span class="block text-[10px] text-gray-400 uppercase font-black mb-1">X Coord</span>
+                            <span id="coord-x" class="text-2xl font-mono text-black">0</span>
+                        </div>
+                        <div class="bg-gray-50 p-4 rounded-xl border border-gray-100">
+                            <span class="block text-[10px] text-gray-400 uppercase font-black mb-1">Y Coord</span>
+                            <span id="coord-y" class="text-2xl font-mono text-black">0</span>
+                        </div>
+                    </div>
+                </div>
+                <p class="text-xs text-gray-400 font-medium italic text-center">클릭 시 자동으로 이름이 지정되어 저장됩니다.</p>
+            </div>
+
+            <div class="minimal-card flex-1 flex flex-col min-h-[450px]">
+                <div class="flex justify-between items-center mb-6">
+                    <h2 class="text-sm font-bold uppercase tracking-widest text-gray-400">Coordinates List</h2>
+                    <button id="clear-list"
+                        class="text-[10px] font-bold text-gray-400 hover:text-red-500 uppercase tracking-tighter transition-colors">
+                        Clear All
+                    </button>
+                </div>
+                <div id="coord-list" class="flex-1 overflow-y-auto space-y-3 max-h-[400px] pr-2">
+                    <p class="text-gray-300 text-sm italic py-8 text-center">리스트가 비어 있습니다.</p>
+                </div>
+                <div class="grid grid-cols-1 gap-3 mt-8">
+                    <button id="copy-json" class="btn-black w-full text-sm">
+                        JSON으로 내보내기
+                    </button>
+                    <button id="copy-text" class="btn-white w-full text-sm">
+                        텍스트 형식으로 복사
+                    </button>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <footer class="mt-24 pb-12 text-center">
+        <p class="text-xs text-gray-300 font-medium">&copy; 2026 Image Coordinate Extractor</p>
+    </footer>
+
+    <script>
+        const uploadBtn = document.getElementById('upload-btn');
+        const sampleBtn = document.getElementById('sample-btn');
+        const fileInput = document.getElementById('file-input');
+        const imageWrapper = document.getElementById('image-wrapper');
+        const targetImage = document.getElementById('target-image');
+        const placeholderText = document.getElementById('placeholder-text');
+        const coordXDisp = document.getElementById('coord-x');
+        const coordYDisp = document.getElementById('coord-y');
+        const coordList = document.getElementById('coord-list');
+        const markersContainer = document.getElementById('markers-container');
+        const currentMarker = document.getElementById('current-marker');
+        const clearListBtn = document.getElementById('clear-list');
+        const copyJsonBtn = document.getElementById('copy-json');
+        const copyTextBtn = document.getElementById('copy-text');
+        const tooltip = document.getElementById('tooltip');
+
+        let savedCoords = [];
+
+        const loadImage = (src) => {
+            targetImage.src = src;
+            targetImage.onload = () => {
+                imageWrapper.classList.remove('hidden');
+                placeholderText.classList.add('hidden');
+                savedCoords = [];
+                updateList();
+                clearMarkers();
+            };
+        };
+
+        const clearMarkers = () => {
+            markersContainer.innerHTML = '';
+            currentMarker.style.display = 'none';
+        };
+
+        const renderMarkers = () => {
+            markersContainer.innerHTML = '';
+            const rect = targetImage.getBoundingClientRect();
+            const scaleX = rect.width / targetImage.naturalWidth;
+            const scaleY = rect.height / targetImage.naturalHeight;
+
+            savedCoords.forEach((c) => {
+                const dot = document.createElement('div');
+                dot.className = 'marker';
+                dot.title = c.name;
+                dot.style.left = (c.x * scaleX) + 'px';
+                dot.style.top = (c.y * scaleY) + 'px';
+                markersContainer.appendChild(dot);
+            });
+        };
+
+        const updateList = () => {
+            if (savedCoords.length === 0) {
+                coordList.innerHTML = '<p class="text-gray-300 text-sm italic py-8 text-center">리스트가 비어 있습니다.</p>';
+                return;
+            }
+            coordList.innerHTML = savedCoords.map((c, i) => `
+                <div class="bg-gray-50 p-4 rounded-xl border border-gray-100 group space-y-2 transition-all hover:border-gray-300">
+                    <div class="flex justify-between items-center">
+                        <input type="text" value="${c.name}" class="bg-transparent border-b border-transparent hover:border-gray-200 focus:border-black focus:outline-none text-black font-bold text-sm w-full mr-2" 
+                            onchange="updateName(${i}, this.value)">
+                        <button onclick="removeCoord(${i})" class="text-gray-300 hover:text-black transition-colors">
+                            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                        </button>
+                    </div>
+                    <div class="flex gap-4 text-[10px] font-mono text-gray-400 font-bold uppercase tracking-wider">
+                        <span>X: <span class="text-black">${c.x}</span></span>
+                        <span>Y: <span class="text-black">${c.y}</span></span>
+                    </div>
+                </div>
+            `).reverse().join('');
+        };
+
+        window.updateName = (index, newName) => {
+            savedCoords[index].name = newName;
+            renderMarkers();
+        };
+
+        window.removeCoord = (index) => {
+            savedCoords.splice(index, 1);
+            updateList();
+            renderMarkers();
+            currentMarker.style.display = 'none';
+        };
+
+        const getProjectedCoords = (e) => {
+            const rect = targetImage.getBoundingClientRect();
+            const scaleX = targetImage.naturalWidth / rect.width;
+            const scaleY = targetImage.naturalHeight / rect.height;
+
+            const px = Math.round((e.clientX - rect.left) * scaleX);
+            const py = Math.round((e.clientY - rect.top) * scaleY);
+
+            return {
+                px, py,
+                localX: e.clientX - rect.left,
+                localY: e.clientY - rect.top
+            };
+        };
+
+        uploadBtn.addEventListener('click', () => fileInput.click());
+
+        fileInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = (event) => loadImage(event.target.result);
+                reader.readAsDataURL(file);
+            }
+        });
+
+        sampleBtn.addEventListener('click', () => {
+            loadImage('https://images.unsplash.com/photo-1526772662000-3f88f10405ff?auto=format&fit=crop&q=80&w=2000');
+        });
+
+        targetImage.addEventListener('mousemove', (e) => {
+            if (!targetImage.src) return;
+            const coords = getProjectedCoords(e);
+            tooltip.style.display = 'block';
+            tooltip.style.left = (e.clientX + 15) + 'px';
+            tooltip.style.top = (e.clientY + 15) + 'px';
+            tooltip.textContent = `X: ${coords.px}, Y: ${coords.py}`;
+        });
+
+        targetImage.addEventListener('mouseleave', () => {
+            tooltip.style.display = 'none';
+        });
+
+        targetImage.addEventListener('click', (e) => {
+            if (!targetImage.src) return;
+            const coords = getProjectedCoords(e);
+
+            coordXDisp.textContent = coords.px;
+            coordYDisp.textContent = coords.py;
+
+            const defaultName = `Point ${savedCoords.length + 1}`;
+            const name = prompt("이 지점의 이름을 입력하세요:", defaultName);
+
+            if (name !== null) {
+                savedCoords.push({ x: coords.px, y: coords.py, name: name || defaultName });
+                updateList();
+                renderMarkers();
+
+                currentMarker.style.display = 'block';
+                currentMarker.style.left = coords.localX + 'px';
+                currentMarker.style.top = coords.localY + 'px';
+            }
+        });
+
+        window.addEventListener('resize', () => {
+            if (targetImage.src) renderMarkers();
+        });
+
+        clearListBtn.addEventListener('click', () => {
+            if (confirm('정말 모든 데이터를 삭제하시겠습니까?')) {
+                savedCoords = [];
+                updateList();
+                clearMarkers();
+                coordXDisp.textContent = '0';
+                coordYDisp.textContent = '0';
+            }
+        });
+
+        copyJsonBtn.addEventListener('click', () => {
+            if (savedCoords.length === 0) return;
+            const json = JSON.stringify(savedCoords, null, 2);
+            navigator.clipboard.writeText(json);
+            alert('JSON 데이터가 클립보드에 복사되었습니다.');
+        });
+
+        copyTextBtn.addEventListener('click', () => {
+            if (savedCoords.length === 0) return;
+            const text = savedCoords.map(c => `${c.name}: ${c.x}, ${c.y}`).join('\n');
+            navigator.clipboard.writeText(text);
+            alert('텍스트 데이터가 클립보드에 복사되었습니다.');
+        });
+    </script>
+</body>
+
+</html>
